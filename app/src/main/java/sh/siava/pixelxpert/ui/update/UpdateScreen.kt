@@ -73,11 +73,14 @@ import java.io.File
 import java.net.URI
 import java.net.URL
 
+// Fork-specific: read this fork's manifest, which the release workflow bumps on `patch`. The fork
+// publishes canary only, so the stable channel reads the same manifest (upstream's would offer
+// builds signed with a different key, which cannot install over ours).
 /** Release channel manifests, one per channel. */
 private const val STABLE_UPDATES_URL =
-	"https://raw.githubusercontent.com/Codecity001/PixelXpert/stable/latestStable.json"
+	"https://raw.githubusercontent.com/HritwikSinghal/PixelXpert/patch/latestCanary.json"
 private const val CANARY_UPDATES_URL =
-	"https://raw.githubusercontent.com/Codecity001/PixelXpert/canary/latestCanary.json"
+	"https://raw.githubusercontent.com/HritwikSinghal/PixelXpert/patch/latestCanary.json"
 
 /**
  * Taps on the installed-version line that open the hidden update-source box.
@@ -624,11 +627,7 @@ internal suspend fun fetchUpdateInfo(canary: Boolean, customUrl: String? = null)
 		} else if (canary) {
 			listOf(CANARY_UPDATES_URL)
 		} else {
-			listOf(
-				STABLE_UPDATES_URL,
-				"https://raw.githubusercontent.com/Codecity001/PixelXpert/main/latestStable.json",
-				"https://raw.githubusercontent.com/Codecity001/PixelXpert/master/latestStable.json",
-			)
+			listOf(STABLE_UPDATES_URL)
 		}
 		var lastError: Throwable? = null
 		for (endpoint in endpoints) {
