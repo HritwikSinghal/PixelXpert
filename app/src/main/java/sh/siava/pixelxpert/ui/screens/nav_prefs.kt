@@ -39,6 +39,13 @@ val nav_prefs: PrefScreen = PrefScreen(
 					summaryOn = R.string.general_on,
 					summaryOff = R.string.general_off,
 				),
+				SwitchPref(
+					key = "RecentsForceCloseEnabled",
+					title = R.string.recents_force_close_title,
+					default = "false",
+					summaryOn = R.string.general_on,
+					summaryOff = R.string.general_off,
+				),
 			),
 		),
 	),
