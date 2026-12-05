@@ -82,5 +82,18 @@ val misc_prefs: PrefScreen = PrefScreen(
 				ActionRow(key = "SyncNTPTimeNow", title = R.string.sync_ntp_time_now_title),
 			),
 		),
+		// Fork-specific: drives Logger.isVerbose in every hooked process.
+		Category(
+			title = R.string.diagnostics_category_title,
+			ignore = true,
+			children = listOf(
+				SwitchPref(
+					key = "verboseLogging",
+					title = R.string.verbose_logging_title,
+					summary = R.string.verbose_logging_summary,
+					default = "false",
+				),
+			),
+		),
 	),
 )

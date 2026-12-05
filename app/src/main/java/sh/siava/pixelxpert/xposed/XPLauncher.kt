@@ -273,16 +273,33 @@ class XPLauncher :
 	 * throws at all, which it does until the module app's provider is reachable.
 	 */
 	private fun waitForXprefsLoad(param: XposedModuleInterface.PackageReadyParam) {
+		// Fork-specific: a silent retry left no trace when SystemUI's packs never
+		// loaded after a fresh boot. The first failure carries the stack, then a
+		// heartbeat every 30 attempts shows the wait is still going, and recovery
+		// says how long it took.
+		var failures = 0
+		var answered = false
 		while (XposedRuntime.isActive() && !Thread.currentThread().isInterrupted) {
 			try {
 				XPrefs.Xprefs.getBoolean("LoadTestBooleanValue", false)
+				answered = true
 				break
-			} catch (ignored: Throwable) {
+			} catch (t: Throwable) {
+				failures++
+				if (failures == 1) {
+					Logger.logWarn("Waiting for preferences provider: ${t.javaClass.simpleName}: ${t.message}", t)
+				} else if (failures % 30 == 0) {
+					Logger.logWarn("Still waiting for preferences provider after $failures attempts: ${t.message}")
+				}
 				SystemUtils.threadSleep(1000)
 			}
 		}
 
 		if (!XposedRuntime.isActive()) return
+
+		if (answered && failures > 0) {
+			Logger.log("Preferences provider answered after ${failures + 1} attempts")
+		}
 
 		Logger.log(
 			"Loading PixelXpert version: %s on %s".format(BuildConfig.VERSION_NAME, param.packageName),
@@ -360,7 +377,10 @@ class XPLauncher :
 			val modInstance = thisClass.getConstructor(Context::class.java).newInstance(mContext)
 			try {
 				modInstance.onPreferenceUpdated()
-			} catch (ignored: Throwable) {
+			} catch (t: Throwable) {
+				// Fork-specific: the pack then runs on defaults, and its later
+				// misbehavior would otherwise carry no trace of this cause.
+				Logger.logWarn("onPreferenceUpdated failed at load for ${thisClass.name}", t)
 			}
 
 			modInstance.onPackageLoaded(param)
@@ -378,6 +398,8 @@ class XPLauncher :
 
 			runningMods.add(modInstance)
 			XposedRuntime.generation?.registerCleanup { modInstance.onUnloaded() }
+			// Fork-specific: confirms which packs actually started in this process.
+			Logger.logVerbose("Loaded modpack ${thisClass.simpleName}")
 		} catch (t: Throwable) {
 			Logger.log("Start Error Dump - Occurred in " + thisClass.name)
 			Logger.log(t)

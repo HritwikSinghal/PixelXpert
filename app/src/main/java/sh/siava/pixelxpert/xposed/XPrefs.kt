@@ -6,6 +6,7 @@ import android.content.SharedPreferences
 import sh.siava.pixelxpert.BuildConfig
 import sh.siava.pixelxpert.Constants
 import sh.siava.pixelxpert.xposed.utils.ExtendedRemotePreferences
+import sh.siava.pixelxpert.xposed.utils.toolkit.Logger
 
 /**
  * Bridge between the hooked process and the module app's preferences.
@@ -96,6 +97,8 @@ object XPrefs {
 		}
 
 		setPackagePrefs(packageName)
+		// Fork-specific: ties a pack's behavior change to the key that caused it.
+		Logger.logVerbose("pref update: ${key.firstOrNull() ?: "<all>"}")
 
 		for (mod in XPLauncher.runningMods) {
 			mod.onPreferenceUpdated(*key)
@@ -105,11 +108,19 @@ object XPrefs {
 	/**
 	 * Hook for per-package preference shaping.
 	 *
-	 * Empty in both generations: nothing has needed it yet, and the call site
-	 * is part of the load sequence, so it stays rather than being removed.
+	 * Nothing per-package has needed it yet; it only syncs
+	 * [Logger.isVerbose] from the `verboseLogging` pref.
 	 */
 	@Suppress("unused")
 	@JvmStatic
 	fun setPackagePrefs(packageName: String?) {
+		// Fork-specific: XPLauncher loads the packs before onContentProviderLoaded()
+		// runs the first loadEverything(), so a flag synced only there would still be
+		// false while every hook installs. This runs right before loadModPacks on both
+		// load paths and on every fan-out. A failed read keeps the last value rather
+		// than aborting the pack load this sits in.
+		if (this::Xprefs.isInitialized) {
+			Logger.isVerbose = runCatching { Xprefs.getBoolean("verboseLogging", false) }.getOrDefault(Logger.isVerbose)
+		}
 	}
 }
