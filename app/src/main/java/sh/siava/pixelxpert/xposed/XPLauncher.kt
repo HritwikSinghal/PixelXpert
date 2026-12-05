@@ -235,6 +235,27 @@ class XPLauncher :
 						Logger.log(t)
 					}
 				}
+
+			// Fork-specific: onPackageReady can arrive on a background thread after the main thread
+			// has already created the Application (seen with SystemUI on some boots and restarts).
+			// The hook above then never fires and no pack loads, so initialize from the existing
+			// Application instead. Posted to the main thread, where the hook itself runs, so the
+			// two cannot race on mContext.
+			val existingApp = runCatching {
+				Class.forName("android.app.ActivityThread").getMethod("currentApplication").invoke(null) as? Context
+			}.getOrNull()
+			if (existingApp != null) {
+				Handler(Looper.getMainLooper()).post {
+					try {
+						if (mContext == null) {
+							Logger.log("PixelXpert: Application already created; initializing from it")
+							initializeWithContext(param, existingApp)
+						}
+					} catch (t: Throwable) {
+						Logger.log(t)
+					}
+				}
+			}
 		}
 	}
 
