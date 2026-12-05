@@ -22,7 +22,11 @@ import android.provider.AlarmClock
 import android.provider.CalendarContract
 import android.provider.Settings
 import android.telephony.ServiceState
+import android.telephony.SubscriptionManager
 import android.telephony.TelephonyCallback
+import android.telephony.ims.ImsManager
+import android.telephony.ims.ImsMmTelManager
+import android.telephony.ims.feature.MmTelFeature
 import android.text.Spannable
 import android.text.SpannableStringBuilder
 import android.text.Spanned
@@ -196,6 +200,10 @@ constructor(context: Context) : XposedModPack(context) {
 		private const val VO_LTE_SLOT = "volte"
 		private const val VO_WIFI_SLOT = "vowifi"
 
+		// Fork-specific: the Compose bar's CommandQueue icon subscriber; see the addCallback hook.
+		private const val EXTERNAL_ICON_REPOSITORY_CLASS =
+			"com.android.systemui.statusbar.systemstatusicons.data.repository.ExternalSystemStatusIconRepository"
+
 		private var VolteIconEnabled = false // works
 
 		private var VowifiIconEnabled = false
@@ -331,6 +339,16 @@ constructor(context: Context) : XposedModPack(context) {
 	private var telephonyCallbackRegistered = false
 	private var lastVolteAvailable = false
 	private val voDataCallback = serverStateCallback()
+
+	// Fork-specific: VoLTE/VoWiFi availability follows IMS registration, which at boot completes
+	// seconds after the service state settles. With only the ServiceStateListener, the icons kept
+	// their pre-registration state until an unrelated service-state change (e.g. a Wi-Fi toggle).
+	private var imsCapabilitySubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
+	private val imsCapabilityCallback = object : ImsMmTelManager.CapabilityCallback() {
+		override fun onCapabilitiesStatusChanged(capabilities: MmTelFeature.MmTelCapabilities) {
+			updateVoData(false)
+		}
+	}
 
 	private var vowifiStatusbarIcon: Any? = null
 	private var vowifiStatusbarIconHolder: Any? = null
@@ -935,6 +953,28 @@ constructor(context: Context) : XposedModPack(context) {
 				mCommandQueue = param.thisObject
 				if (!isLegacyStatusBar && (VolteIconEnabled || VowifiIconEnabled)) {
 					initVoData()
+				}
+			}
+
+		// Fork-specific: the A17 QPR3 Compose bar reads external icons through a callbackFlow over
+		// CommandQueue, so icons sent before it subscribed are lost; re-send them on every (re)subscription.
+		CommandQueueClass
+			.after("addCallback")
+			.run { param ->
+				if (isLegacyStatusBar) return@run
+				val callbackClass = param.args.getOrNull(0)?.javaClass?.name ?: return@run
+				if (!callbackClass.startsWith(EXTERNAL_ICON_REPOSITORY_CLASS)) return@run
+
+				mCommandQueue = param.thisObject
+				logVerbose("StatusbarMods: Compose external status icon route active")
+				if (VolteIconEnabled || VowifiIconEnabled) {
+					runOnMainThread {
+						try {
+							updateVoData(true)
+						} catch (t: Throwable) {
+							log("StatusbarMods: failed to re-send VoLTE/VoWiFi icons", t)
+						}
+					}
 				}
 			}
 
@@ -2493,7 +2533,43 @@ constructor(context: Context) : XposedModPack(context) {
 		} catch (ignored: Exception) {
 		}
 
+		registerImsCapabilityCallback()
 		updateVoData(true)
+	}
+
+	/**
+	 * Fork-specific: (re)binds [imsCapabilityCallback] to the default voice subscription. At boot
+	 * that subscription is often still invalid when the icons are set up, so this is retried from
+	 * the service-state callback until it binds, and rebinds if the default subscription changes.
+	 */
+	@Synchronized
+	private fun registerImsCapabilityCallback() {
+		val subId = SubscriptionManager.getDefaultVoiceSubscriptionId()
+		if (subId == imsCapabilitySubId) return
+		unregisterImsCapabilityCallback()
+		if (!SubscriptionManager.isValidSubscriptionId(subId)) return
+		try {
+			mmTelManagerFor(subId)
+				.registerMmTelCapabilityCallback(voDataExec, imsCapabilityCallback)
+			imsCapabilitySubId = subId
+		} catch (t: Throwable) {
+			logVerbose("StatusbarMods: IMS capability callback not registered for sub $subId", t)
+		}
+	}
+
+	// ImsMmTelManager.createForSubscriptionId is a system API; ImsManager is the public factory.
+	private fun mmTelManagerFor(subId: Int): ImsMmTelManager =
+		mContext.getSystemService(ImsManager::class.java).getImsMmTelManager(subId)
+
+	@Synchronized
+	private fun unregisterImsCapabilityCallback() {
+		if (!SubscriptionManager.isValidSubscriptionId(imsCapabilitySubId)) return
+		try {
+			mmTelManagerFor(imsCapabilitySubId)
+				.unregisterMmTelCapabilityCallback(imsCapabilityCallback)
+		} catch (ignored: Throwable) {
+		}
+		imsCapabilitySubId = SubscriptionManager.INVALID_SUBSCRIPTION_ID
 	}
 
 	private fun removeVoDataCallback() {
@@ -2505,6 +2581,7 @@ constructor(context: Context) : XposedModPack(context) {
 	}
 
 	private fun unregisterVoDataCallback() {
+		unregisterImsCapabilityCallback()
 		if (!telephonyCallbackRegistered) return
 		try {
 			SystemUtils.TelephonyManager()!!.unregisterTelephonyCallback(voDataCallback)
@@ -2517,6 +2594,7 @@ constructor(context: Context) : XposedModPack(context) {
 		TelephonyCallback(),
 		TelephonyCallback.ServiceStateListener {
 		override fun onServiceStateChanged(serviceState: ServiceState) {
+			registerImsCapabilityCallback()
 			updateVoData(false)
 		}
 	}
