@@ -72,7 +72,9 @@ class MainActivity : ComponentActivity() {
 			// The install notification: Magisk has the zip staged, and
 			// installing it here is what "tap to install" means.
 			intent.getBooleanExtra(EXTRA_UPDATE_TAPPED, false) -> {
-				intent.getStringExtra(EXTRA_FILE_PATH)?.let { path ->
+				// Fork-specific: the path comes from private storage, never from this exported
+				// activity's intent, which any app can send (see ModuleInstaller.takePendingInstall).
+				ModuleInstaller.takePendingInstall(this)?.let { path ->
 					// A file copy plus two root commands: never on the frame
 					// that delivered the intent.
 					Thread { ModuleInstaller.installDoubleZip(path) }.start()
@@ -99,7 +101,6 @@ class MainActivity : ComponentActivity() {
 
 	companion object {
 		private const val EXTRA_UPDATE_TAPPED = "updateTapped"
-		private const val EXTRA_FILE_PATH = "filePath"
 		private const val EXTRA_MIGRATE_PREFS = "migratePrefs"
 		private const val EXTRA_NEW_UPDATE = "newUpdate"
 		private const val KEY_VOLUME_STEPS = "volumeStps"
