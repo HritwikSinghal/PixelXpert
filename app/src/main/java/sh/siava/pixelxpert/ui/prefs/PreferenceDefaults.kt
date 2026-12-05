@@ -198,6 +198,7 @@ val preferenceDefaults: Map<String, String?> = mapOf(
 	"taskBarMode" to "0",
 	"taskbarHeightOverride" to "100",
 	"twoFingerSwipeUpAction" to "None",
+	"verboseLogging" to "false",
 	"vibrateOnAnswered" to "false",
 	"vibrateOnDrop" to "false",
 	"volumeStps" to "10",
