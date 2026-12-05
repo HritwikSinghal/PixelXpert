@@ -151,7 +151,7 @@ class ReflectedClass(val clazz: Class<*>?) {
 			consumer: ReflectionConsumer,
 			log: Boolean = false,
 		): Set<HookHandle> {
-			val target = clazz ?: return emptySet()
+			val target = clazz ?: return skipUnresolved()
 			val iface = xposedInterface ?: defaultXposedInterface ?: return emptySet()
 
 			val hooked: Set<HookHandle> = when {
@@ -182,7 +182,7 @@ class ReflectedClass(val clazz: Class<*>?) {
 			consumer: ReflectionConsumer,
 			log: Boolean = false,
 		): Set<HookHandle> {
-			val target = clazz ?: return emptySet()
+			val target = clazz ?: return skipUnresolved()
 			val iface = xposedInterface ?: defaultXposedInterface ?: return emptySet()
 
 			val hooked: Set<HookHandle> = when {
@@ -208,6 +208,21 @@ class ReflectedClass(val clazz: Class<*>?) {
 			return hooked
 		}
 
+		/**
+		 * Fork-specific: a target class missing on this build otherwise drops
+		 * the hook without a trace, so name the callsite that lost it. Verbose
+		 * only: most misses are expected probes of class names that vary across
+		 * Android builds, while a resolved class whose method is missing still
+		 * gets the "Hook NOT installed" WARN.
+		 */
+		private fun skipUnresolved(): Set<HookHandle> {
+			Logger.logVerbose(
+				"Hook skipped: class not resolved for '${methodName ?: "<init>"}' from " +
+					"${caller.className}#${caller.methodName}:${caller.line}",
+			)
+			return emptySet()
+		}
+
 		private fun wrap(consumer: ReflectionConsumer, log: Boolean): ReflectionConsumer = if (!log) {
 			consumer
 		} else {
@@ -219,7 +234,10 @@ class ReflectedClass(val clazz: Class<*>?) {
 
 		/**
 		 * The "which line asked for this hook" line, gated on the caller asking
-		 * for it or on [FLAG_DEBUG_HOOKS].
+		 * for it, on [FLAG_DEBUG_HOOKS] or on [Logger.isVerbose].
+		 *
+		 * Fork-specific: the location comes from [caller]; a fixed stack depth
+		 * here lands on this class's own frames, not the pack that asked.
 		 */
 		@SuppressLint("DefaultLocale")
 		private fun maybeLogHook(
@@ -230,15 +248,14 @@ class ReflectedClass(val clazz: Class<*>?) {
 			methodName: String?,
 			log: Boolean,
 		) {
-			if (!log && !FLAG_DEBUG_HOOKS) return
+			if (!log && !FLAG_DEBUG_HOOKS && !Logger.isVerbose) return
 
-			val element = Thread.currentThread().stackTrace[2]
 			val described = method?.name ?: methodName
 			val message = if (described == null) {
 				String.format(
 					"%s line %d: Hook to %s of %s size = %d",
-					element.className,
-					element.lineNumber,
+					caller.className,
+					caller.line,
 					what,
 					target.name,
 					size,
@@ -246,15 +263,15 @@ class ReflectedClass(val clazz: Class<*>?) {
 			} else {
 				String.format(
 					"%s line %d: Hook to %s %s of %s size = %d",
-					element.className,
-					element.lineNumber,
+					caller.className,
+					caller.line,
 					what,
 					described,
 					target.name,
 					size,
 				)
 			}
-			Logger.log(message)
+			if (log || FLAG_DEBUG_HOOKS) Logger.log(message) else Logger.logVerbose(message)
 		}
 	}
 

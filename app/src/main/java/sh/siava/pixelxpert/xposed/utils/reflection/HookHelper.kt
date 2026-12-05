@@ -4,9 +4,12 @@ import io.github.libxposed.api.XposedInterface
 import io.github.libxposed.api.XposedInterface.HookHandle
 import sh.siava.pixelxpert.xposed.XposedGeneration.HookOptions
 import sh.siava.pixelxpert.xposed.XposedRuntime
+import sh.siava.pixelxpert.xposed.utils.toolkit.Logger
 import java.lang.reflect.Constructor
 import java.lang.reflect.Executable
 import java.lang.reflect.Method
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * Adapter between the interceptor-chain API and the callback shape the mod
@@ -17,6 +20,10 @@ import java.lang.reflect.Method
  * first and the consumer sees (and may replace) the result.
  */
 object HookHelper {
+
+	// Fork-specific: per-hook-label failure counts for runCallback's log cap.
+	private const val MAX_LOGGED_CALLBACK_FAILURES = 3
+	private val callbackFailures = ConcurrentHashMap<String, AtomicInteger>()
 
 	@JvmStatic
 	fun hookAllConstructors(
@@ -50,7 +57,16 @@ object HookHelper {
 		options: HookOptions,
 	): Set<HookHandle> {
 		val result = LinkedHashSet<HookHandle>()
-		for (method in findMethods(hookClass, methodName)) {
+		val methods = findMethods(hookClass, methodName)
+		// Fork-specific: a renamed or removed method is the usual way a feature
+		// dies after an OS update, and it otherwise installs nothing silently.
+		if (methods.isEmpty()) {
+			Logger.logWarn(
+				"Hook NOT installed: no method '$methodName' on ${hookClass.name} -- " +
+					"target API may have changed",
+			)
+		}
+		for (method in methods) {
 			result +=
 				hookMethod(
 					method,
@@ -87,15 +103,44 @@ object HookHelper {
 
 		val param =
 			RunParam(chain.thisObject, chain.executable, chain.args.toTypedArray())
+		val label = options.id ?: "${hookMethod.declaringClass.name}#${hookMethod.name}"
 
 		if (runBefore) {
-			callback.run(param)
+			runCallback(callback, param, label)
 			// A consumer that set a result is declining to proceed.
 			if (param.isResultSet) param.result else chain.proceed(param.args)
 		} else {
 			param.result = chain.proceed(param.args)
-			callback.run(param)
+			runCallback(callback, param, label)
 			param.result
+		}
+	}
+
+	/**
+	 * Fork-specific: a throwable escaping a pack's callback otherwise leaves no
+	 * trace of which hook broke. It is logged with the hook's id and rethrown
+	 * unchanged, so the framework's exception mode still decides what happens.
+	 *
+	 * Only the first [MAX_LOGGED_CALLBACK_FAILURES] throws per hook are logged:
+	 * the framework already logs every throw, and a callback that fails on each
+	 * call (per broadcast, per motion event) would otherwise flood the log and
+	 * contend on the logger's lock. Later throws are only counted.
+	 */
+	private fun runCallback(callback: ReflectedClass.ReflectionConsumer, param: RunParam, label: String) {
+		try {
+			callback.run(param)
+		} catch (t: Throwable) {
+			val failures = callbackFailures.getOrPut(label) { AtomicInteger() }.incrementAndGet()
+			// The lower bound keeps a counter that wrapped past Int.MAX_VALUE silent.
+			if (failures in 1..MAX_LOGGED_CALLBACK_FAILURES) {
+				val message = if (failures < MAX_LOGGED_CALLBACK_FAILURES) {
+					"Hook callback threw for $label"
+				} else {
+					"Hook callback threw for $label; further failures of this hook will not be logged"
+				}
+				Logger.logError(message, t)
+			}
+			throw t
 		}
 	}
 
