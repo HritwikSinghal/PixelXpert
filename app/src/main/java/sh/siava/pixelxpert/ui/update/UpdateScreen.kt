@@ -688,11 +688,12 @@ private fun startDownload(context: Context, zipUrl: String, versionCode: Int): L
 
 /** "Tap here to install": reopens this app with the path to install. */
 private fun notifyInstall(context: Context, filePath: String) {
+	// Fork-specific: the path is not put on the intent; MainActivity reads it back from here.
+	ModuleInstaller.rememberPendingInstall(context, filePath)
 	val notificationIntent = Intent(context, MainActivity::class.java).apply {
 		action = Intent.ACTION_RUN
 		addCategory(Intent.CATEGORY_DEFAULT)
 		putExtra("updateTapped", true)
-		putExtra("filePath", filePath)
 	}
 	val pendingIntent = PendingIntent.getActivity(
 		context,

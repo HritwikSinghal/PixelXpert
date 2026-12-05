@@ -1,5 +1,6 @@
 package sh.siava.pixelxpert.util
 
+import android.content.Context
 import com.topjohnwu.superuser.Shell
 import sh.siava.pixelxpert.BuildConfig
 import sh.siava.pixelxpert.Constants
@@ -71,7 +72,7 @@ object ModuleInstaller {
 	 */
 	fun installDoubleZip(downloadedPath: String): Boolean = try {
 		val tempFile = File.createTempFile("doubleZ", ".zip")
-		Shell.cmd("cp $downloadedPath ${tempFile.absolutePath}").exec()
+		Shell.cmd("cp ${shellQuote(downloadedPath)} ${shellQuote(tempFile.absolutePath)}").exec()
 
 		val moduleZip = ZipFile(tempFile).use { archive ->
 			if (archive.stream().count() == 1L) {
@@ -85,8 +86,8 @@ object ModuleInstaller {
 			}
 		}
 
-		Shell.cmd("magisk --install-module ${moduleZip.absolutePath}").exec()
-		Shell.cmd("ksud module install ${moduleZip.absolutePath}").exec()
+		Shell.cmd("magisk --install-module ${shellQuote(moduleZip.absolutePath)}").exec()
+		Shell.cmd("ksud module install ${shellQuote(moduleZip.absolutePath)}").exec()
 
 		if (moduleZip != tempFile) moduleZip.delete()
 		tempFile.delete()
@@ -94,6 +95,28 @@ object ModuleInstaller {
 	} catch (ignored: Throwable) {
 		false
 	}
+
+	// Fork-specific: MainActivity is exported, so an install request must not carry its own path.
+	// The download's path is kept in this app's private storage, and any intent -- ours or another
+	// app's -- can at most trigger flashing the download this app itself completed.
+	private const val PENDING_INSTALL_PREFS = "pending_module_install"
+	private const val KEY_PENDING_PATH = "path"
+
+	fun rememberPendingInstall(context: Context, path: String) {
+		context.getSharedPreferences(PENDING_INSTALL_PREFS, Context.MODE_PRIVATE)
+			.edit().putString(KEY_PENDING_PATH, path).apply()
+	}
+
+	/** Returns the pending install path once, then forgets it so a replayed intent flashes nothing. */
+	fun takePendingInstall(context: Context): String? {
+		val prefs = context.getSharedPreferences(PENDING_INSTALL_PREFS, Context.MODE_PRIVATE)
+		val path = prefs.getString(KEY_PENDING_PATH, null)
+		prefs.edit().remove(KEY_PENDING_PATH).apply()
+		return path
+	}
+
+	/** Single-quotes [value] for the root shell, so a path can never inject a command. */
+	private fun shellQuote(value: String): String = "'" + value.replace("'", "'\\''") + "'"
 
 	/**
 	 * Writes the media volume step count into the staged module.
