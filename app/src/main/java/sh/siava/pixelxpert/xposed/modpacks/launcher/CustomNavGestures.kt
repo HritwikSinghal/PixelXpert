@@ -131,7 +131,8 @@ class CustomNavGestures(context: Context) : XposedModPack(context) {
 		val pointers = e.pointerCount
 
 		if (action == MotionEvent.ACTION_CANCEL) {
-			FCHandled = false
+			// Disarm: only ACTION_DOWN may arm the long-swipe kill, as only it sets a fresh mLongThreshold.
+			FCHandled = true
 			swipeType = SWIPE_NONE
 			currentFocusedTask = null
 			return
@@ -189,8 +190,12 @@ class CustomNavGestures(context: Context) : XposedModPack(context) {
 		if (pointers == 1) {
 			val FCAllowed = swipeType == SWIPE_NONE
 
+			// MOVE only: on screen-off the launcher sends the consumer a low-y event outside any DOWN..UP
+			// stream, which passed the threshold left by the previous swipe-home and force-stopped that
+			// app with an "App Killed" toast.
 			if (FCAllowed &&
 				FCLongSwipeEnabled &&
+				action == MotionEvent.ACTION_MOVE &&
 				e.y < mLongThreshold &&
 				!FCHandled &&
 				!isOverViewListener
@@ -221,6 +226,13 @@ class CustomNavGestures(context: Context) : XposedModPack(context) {
 				}
 			}
 			swipeType = SWIPE_NONE
+			currentFocusedTask = null
+		}
+
+		// Disarm once the gesture ends so no event outside a fresh DOWN..UP stream can reuse it.
+		// Kept after the side-swipe action, which may be KILL_APP and still needs currentFocusedTask.
+		if (action == MotionEvent.ACTION_UP) {
+			FCHandled = true
 			currentFocusedTask = null
 		}
 	}
