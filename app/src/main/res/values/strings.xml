@@ -353,6 +353,9 @@
     <string name="hide_app_handle_title">Hide desktop app handle</string>
     <string name="hide_app_handle_summary">Hides the desktop-windowing pill handle drawn at the top of apps</string>
     <string name="clear_all_reposition_title">Add an accessible clear-all button to recents page</string>
+    <string name="recents_force_close_title">Add a Force close button to the recents task menu</string>
+    <string name="recents_force_close_label">Force close</string>
+    <string name="recents_force_close_failed">Could not force close</string>
     <string name="force_themed_icons_title">Auto-generate missing themed icons</string>
     <string name="force_themed_icons_summary">Pixel launcher only</string>
     <string name="volume_button_step_title">Volume steps (0 to 100%)</string>
